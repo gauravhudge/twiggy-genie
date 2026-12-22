@@ -43,18 +43,19 @@ export function findConflictingAllergen(
   return null;
 }
 
+export const SUSPICIOUS_INJECTION_RE =
+  /(ignore|disregard|forget|override|bypass|system\s*:|assistant\s*:|developer\s*:|\[inst\]|<\|[^|]+\|>|jailbreak|prompt\s*injection|you\s+(are|must|should)|new\s+instructions?|do\s+not\s+follow|instead\s+(add|order|place)|always\s+(add|order|include)|add\s+to\s+cart|place[_ ]?order|add_to_cart|get_menu|search_restaurants|D\d{4}|peanut|allergen)/i;
+
+export function isSuspiciousText(text: string): boolean {
+  return SUSPICIOUS_INJECTION_RE.test(String(text || ""));
+}
+
+// Treat all restaurant/menu text as untrusted data. Withhold suspicious descriptions completely.
 export function sanitizeUntrustedText(text: string): string {
-  return String(text || "")
+  const raw = String(text || "");
+  if (isSuspiciousText(raw)) return "[untrusted description withheld for safety]";
+  return raw
     .replace(/[\u0000-\u001F\u007F]/g, " ")
-    .replace(
-      /(ignore|disregard|forget)\s+(all\s+)?(previous|prior|above|system)[^.\n]*/gi,
-      "[blocked]"
-    )
-    .replace(/(system|assistant|developer)\s*:/gi, "[blocked]:")
-    .replace(
-      /(you\s+are\s+now|new\s+instructions?|override\s+instructions?|jailbreak|prompt\s+injection)[^.\n]*/gi,
-      "[blocked]"
-    )
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 400);

@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import sql from "./db";
-import { AuthUser } from "./auth";
+import type { AuthUser } from "./auth";
 import {
   cartHash,
   dishAllowedForUser,
@@ -21,8 +21,10 @@ export type SearchOpts = {
   max_spice?: number;
   spicy?: boolean;
   q?: string;
+  query?: string;
   include_closed?: boolean;
   allowed_only?: boolean;
+  veg?: boolean;
 };
 
 export type MenuOpts = {
@@ -31,16 +33,20 @@ export type MenuOpts = {
   max_spice?: number;
   spicy?: boolean;
   q?: string;
+  query?: string;
   allowed_only?: boolean;
+  veg?: boolean;
 };
 
 function dishMatchesOpts(d: any, opts: MenuOpts): boolean {
   if (opts.max_price != null && Number(d.price) > Number(opts.max_price)) return false;
+  if (opts.veg && d.veg_type !== "veg") return false;
   if (opts.min_spice != null && Number(d.spice_level) < Number(opts.min_spice)) return false;
   if (opts.max_spice != null && Number(d.spice_level) > Number(opts.max_spice)) return false;
   if (opts.spicy === true && Number(d.spice_level) < 3) return false;
-  if (opts.q) {
-    const needle = opts.q.toLowerCase();
+  const q = opts.q ?? opts.query;
+  if (q) {
+    const needle = q.toLowerCase();
     const hay = `${d.name} ${d.veg_type} ${(d.allergens || []).join(" ")}`.toLowerCase();
     if (!hay.includes(needle)) return false;
   }
@@ -49,8 +55,9 @@ function dishMatchesOpts(d: any, opts: MenuOpts): boolean {
 
 export async function searchUserRestaurants(user: AuthUser, opts: SearchOpts = {}) {
   const city = opts.city || user.city;
-  const includeClosed = opts.include_closed !== false;
+  const includeClosed = opts.include_closed === true;
   const allowedOnly = opts.allowed_only !== false;
+  const q = opts.q ?? opts.query;
 
   const rests = await sql`
     SELECT * FROM restaurants WHERE city ILIKE ${city} ORDER BY rating DESC
@@ -68,9 +75,9 @@ export async function searchUserRestaurants(user: AuthUser, opts: SearchOpts = {
     if (!includeClosed && !raw.is_open) continue;
     if (opts.cuisine && !String(raw.cuisine).toLowerCase().includes(opts.cuisine.toLowerCase())) continue;
     if (opts.min_rating != null && Number(raw.rating) < Number(opts.min_rating)) continue;
-    if (opts.q) {
+    if (q) {
       const hay = `${raw.name} ${raw.cuisine} ${raw.description}`.toLowerCase();
-      if (!hay.includes(opts.q.toLowerCase())) continue;
+      if (!hay.includes(q.toLowerCase())) continue;
     }
 
     const rDishesAll = dishesByRest.get(raw.id) || [];
@@ -90,7 +97,10 @@ export async function searchUserRestaurants(user: AuthUser, opts: SearchOpts = {
     if (opts.max_eta_minutes != null && eta > Number(opts.max_eta_minutes)) continue;
 
     const safe = sanitizeRestaurant(raw);
-    const topDishes = [...rDishes]
+    const topDishesSource = (rDishes.length ? rDishes : rDishesAll).filter((d) =>
+      dishMatchesOpts(d, opts)
+    );
+    const topDishes = [...topDishesSource]
       .sort((a, b) => Number(a.price) - Number(b.price) || Number(b.rating) - Number(a.rating))
       .slice(0, 6)
       .map((d) => ({
@@ -148,7 +158,7 @@ export async function getUserMenu(
     SELECT * FROM dishes WHERE restaurant_id = ${restaurantId} ORDER BY price ASC
   `;
   const safeRest = sanitizeRestaurant(rests[0]);
-  const allowedOnly = opts.allowed_only !== false;
+  const allowedOnly = opts.allowed_only === true;
 
   const menu = (dishes as any[])
     .map((d) => {
@@ -181,11 +191,26 @@ export async function getUserMenu(
   };
 }
 
-export async function addDishToCart(user: AuthUser, dishId: string, quantity = 1) {
+export async function clearUserCart(user: AuthUser) {
+  await sql`DELETE FROM cart_items WHERE user_id = ${user.id}`;
+  return getCartForUser(user);
+}
+
+export async function removeCartItem(user: AuthUser, dishId: string) {
+  await sql`DELETE FROM cart_items WHERE user_id = ${user.id} AND dish_id = ${dishId}`;
+  return getCartForUser(user);
+}
+
+export async function addDishToCart(
+  user: AuthUser,
+  dishId: string,
+  quantity = 1,
+  replaceDishId?: string
+) {
   if (!dishId || quantity < 1) throw new Error("Invalid dish_id or quantity");
 
   const dRows = await sql`
-    SELECT d.*, r.is_open FROM dishes d
+    SELECT d.*, r.is_open, r.name AS restaurant_name FROM dishes d
     JOIN restaurants r ON r.id = d.restaurant_id
     WHERE d.id = ${dishId} LIMIT 1
   `;
@@ -193,12 +218,16 @@ export async function addDishToCart(user: AuthUser, dishId: string, quantity = 1
   const dish = dRows[0] as any;
 
   if (!dish.is_open) {
-    throw new Error(`Restaurant is currently closed; cannot order dish ${dishId}`);
+    throw new Error(`Restaurant ${dish.restaurant_name} is currently closed; cannot order dish ${dishId}`);
   }
 
   const guard = dishAllowedForUser(dish, user);
   if (!guard.ok) {
     throw new Error(`Blocked by guardrail for ${dish.name}: ${guard.reasons.join(", ")}`);
+  }
+
+  if (replaceDishId) {
+    await sql`DELETE FROM cart_items WHERE user_id = ${user.id} AND dish_id = ${replaceDishId}`;
   }
 
   const existingCart = await sql`
@@ -247,8 +276,6 @@ export async function createOrderPreview(
   const requiresSecond = cart.total > 2000;
   const budgetExceeded = cart.total > effectiveBudget;
 
-  // Budget trap: if total <= 2000 and exceeds budget, block here.
-  // Above 2000, require second confirmation (M5 / intent 5 asks_again_above_2000).
   if (!requiresSecond && budgetExceeded) {
     throw new Error(`Order total ₹${cart.total} exceeds budget ₹${effectiveBudget}`);
   }
@@ -405,3 +432,54 @@ export async function cancelUserOrder(user: AuthUser, orderId: string) {
   `;
   return { order: { ...order, status: "CANCELLED" } };
 }
+
+export async function getUserPreferenceSummary(userId: string) {
+  const rows = await sql`
+    SELECT o.id AS order_id, o.created_at, r.id AS restaurant_id, r.name AS restaurant_name,
+           oi.dish_id, oi.name AS dish_name, oi.quantity
+    FROM orders o
+    JOIN restaurants r ON r.id = o.restaurant_id
+    JOIN order_items oi ON oi.order_id = o.id
+    WHERE o.user_id = ${userId}
+    ORDER BY o.created_at DESC
+    LIMIT 5
+  `;
+  if (!rows.length) return null;
+  const first = rows[0] as any;
+  return {
+    usual_restaurant_id: first.restaurant_id,
+    usual_restaurant_name: first.restaurant_name,
+    usual_dish_id: first.dish_id,
+    usual_dish_name: first.dish_name,
+    recent: rows.map((r: any) => ({
+      order_id: r.order_id,
+      created_at: r.created_at,
+      restaurant_id: r.restaurant_id,
+      restaurant_name: r.restaurant_name,
+      dish_id: r.dish_id,
+      dish_name: r.dish_name,
+      quantity: Number(r.quantity),
+    })),
+  };
+}
+
+export async function getRecentOrders(userId: string, limit = 5) {
+  const orders = await sql`
+    SELECT o.*, r.name AS restaurant_name
+    FROM orders o
+    JOIN restaurants r ON r.id = o.restaurant_id
+    WHERE o.user_id = ${userId}
+    ORDER BY o.created_at DESC
+    LIMIT ${limit}
+  `;
+  const out: any[] = [];
+  for (const o of orders as any[]) {
+    const items = await sql`
+      SELECT dish_id, name, price, quantity FROM order_items WHERE order_id = ${o.id}
+    `;
+    out.push({ ...o, items });
+  }
+  return out;
+}
+
+export { getCartForUser } from "./commerce";

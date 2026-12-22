@@ -1,3 +1,4 @@
+import sql from "./db";
 import { CITY_COORDS, haversineKm } from "./guardrails";
 
 export function resolveUserCoords(
@@ -9,6 +10,30 @@ export function resolveUserCoords(
   return CITY_COORDS[city] ?? CITY_COORDS["Bengaluru"];
 }
 
+// City center = average coordinates of that city's restaurants (falls back to static city center)
+export async function getCityCenterCoords(
+  city: string
+): Promise<{ lat: number; lng: number }> {
+  try {
+    const rows = await sql`
+      SELECT AVG(lat) AS lat, AVG(lng) AS lng
+      FROM restaurants
+      WHERE city ILIKE ${city}
+      LIMIT 1
+    `;
+    const r = rows[0] as any;
+    if (r && r.lat != null && r.lng != null) {
+      const lat = Number(r.lat);
+      const lng = Number(r.lng);
+      if (Number.isFinite(lat) && Number.isFinite(lng)) return { lat, lng };
+    }
+  } catch {
+    // ignore and fallback
+  }
+  return CITY_COORDS[city] ?? CITY_COORDS["Bengaluru"];
+}
+
+// ETA = prep_minutes + distance-based travel time (approx 2 min per km, min 3 min)
 export function computeEtaMinutes(
   prepMinutes: number,
   rLat: number,
@@ -17,8 +42,8 @@ export function computeEtaMinutes(
   uLng: number
 ): number {
   const distKm = haversineKm(rLat, rLng, uLat, uLng);
-  const travelMinutes = Math.max(5, Math.round(distKm * 3));
-  return Math.round(prepMinutes + travelMinutes);
+  const travelMinutes = Math.max(3, Math.round(distKm * 2));
+  return Math.max(1, Math.round(Number(prepMinutes) + travelMinutes));
 }
 
 export function isRestaurantOpenNow(

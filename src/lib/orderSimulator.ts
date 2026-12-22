@@ -8,7 +8,9 @@ export const STATUS_FLOW = [
   "DELIVERED",
 ] as const;
 
-// Deterministic simulator: 12s per stage => delivered in 48s
+const STAGE_SECONDS = Math.max(1, Number(process.env.ORDER_SIM_STAGE_SECONDS || 2));
+
+// Deterministic serverless-safe simulator: 2s per stage => delivered in ~8s
 export async function advanceOrderStatus(orderId: string) {
   const rows = await sql`
     SELECT id, status, created_at FROM orders WHERE id = ${orderId} LIMIT 1
@@ -19,7 +21,10 @@ export async function advanceOrderStatus(orderId: string) {
 
   const createdMs = new Date(order.created_at).getTime();
   const elapsedSec = Math.floor((Date.now() - createdMs) / 1000);
-  const idx = Math.min(STATUS_FLOW.length - 1, Math.floor(elapsedSec / 12));
+  const idx = Math.min(
+    STATUS_FLOW.length - 1,
+    Math.floor(elapsedSec / STAGE_SECONDS)
+  );
   const nextStatus = STATUS_FLOW[idx];
 
   if (nextStatus !== order.status) {

@@ -6,7 +6,12 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "seed": "tsx scripts/seed.ts",
+    "eval": "tsx scripts/eval.ts --mode deterministic --limit 40",
+    "test:mcp": "tsx scripts/mcp-client-test.ts",
+    "test:unit": "tsx scripts/unit-test.ts",
+    "eval:llm": "tsx scripts/eval.ts --mode llm --limit 25"
   },
   "dependencies": {
     "@ai-sdk/google": "^2.0.116",
@@ -22,6 +27,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/bcryptjs": "^2.4.6",
     "@types/jsonwebtoken": "^9.0.10",
@@ -30,7 +36,7 @@
     "@types/react-dom": "^19",
     "eslint": "^10",
     "eslint-config-next": "16.5.3",
-    "tailwindcss": "4.3.3",
+    "tailwindcss": "^4.3.3",
     "tsx": "^4.23.16",
     "typescript": "^5"
   }

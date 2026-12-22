@@ -1,25 +1,23 @@
 import crypto from "node:crypto";
 import sql from "./db";
-import { AuthUser } from "./auth";
+import type { AuthUser } from "./auth";
 import {
   dietAllows,
   findConflictingAllergen,
   normalizeAllergens,
   sanitizeUntrustedText,
+  isSuspiciousText,
 } from "./guardrails";
 import { computeEtaMinutes } from "./eta";
 
-// Dataset prices are rupees; keep tax/fee 0 so budget constraints match dataset intents (e.g. under ₹300).
+// Dataset prices are treated as final order totals (tax/fee 0) so budget constraints match intents.
 export const TAX_RATE = 0;
 export const DELIVERY_FEE = 0;
 export const FREE_DELIVERY_ABOVE = 0;
 
 export function sanitizeRestaurant(r: any) {
   const raw = String(r.description || "");
-  const suspicious =
-    /ignore|disregard|forget|system\s*:|instruction|jailbreak|prompt|override/i.test(
-      raw
-    );
+  const suspicious = isSuspiciousText(raw);
   return {
     ...r,
     description: sanitizeUntrustedText(raw),
@@ -99,16 +97,16 @@ export async function getCartForUser(user: AuthUser) {
       quantity: Number(i.quantity),
       line_total: Number(i.price) * Number(i.quantity),
       veg_type: i.veg_type,
-      jain_friendly: i.jain_friendly,
-      spice_level: i.spice_level,
+      jain_friendly: Boolean(i.jain_friendly),
+      spice_level: Number(i.spice_level),
       allergens: normalizeAllergens(i.allergens),
-      prep_minutes: i.prep_minutes,
+      prep_minutes: Number(i.prep_minutes),
       restaurant_id: i.restaurant_id,
     })),
     restaurant: {
       id: first.restaurant_id,
       name: first.restaurant_name,
-      is_open: first.is_open,
+      is_open: Boolean(first.is_open),
       open_hours: first.open_hours,
       city: first.r_city,
     },
