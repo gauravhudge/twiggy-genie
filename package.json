@@ -9,9 +9,9 @@
     "lint": "eslint"
   },
   "dependencies": {
-    "@ai-sdk/google": "^4.0.148",
+    "@ai-sdk/google": "^2.0.116",
     "@modelcontextprotocol/sdk": "^1.32.3",
-    "ai": "^7.1.17",
+    "ai": "^5.0.303",
     "bcryptjs": "^3.0.3",
     "dotenv": "^18.0.10",
     "jsonwebtoken": "^9.0.3",

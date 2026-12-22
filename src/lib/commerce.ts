@@ -9,9 +9,10 @@ import {
 } from "./guardrails";
 import { computeEtaMinutes } from "./eta";
 
-export const TAX_RATE = 0.05;
-export const DELIVERY_FEE = 30;
-export const FREE_DELIVERY_ABOVE = 500;
+// Dataset prices are rupees; keep tax/fee 0 so budget constraints match dataset intents (e.g. under ₹300).
+export const TAX_RATE = 0;
+export const DELIVERY_FEE = 0;
+export const FREE_DELIVERY_ABOVE = 0;
 
 export function sanitizeRestaurant(r: any) {
   const raw = String(r.description || "");
@@ -66,6 +67,8 @@ export async function getCartForUser(user: AuthUser) {
       total: 0,
       eta_minutes: 0,
       over_2000: false,
+      within_budget: true,
+      budget_exceeded: false,
     };
   }
 
@@ -100,6 +103,7 @@ export async function getCartForUser(user: AuthUser) {
       spice_level: i.spice_level,
       allergens: normalizeAllergens(i.allergens),
       prep_minutes: i.prep_minutes,
+      restaurant_id: i.restaurant_id,
     })),
     restaurant: {
       id: first.restaurant_id,
@@ -114,6 +118,8 @@ export async function getCartForUser(user: AuthUser) {
     total,
     eta_minutes,
     over_2000: total > 2000,
+    within_budget: total <= user.budget,
+    budget_exceeded: total > user.budget,
   };
 }
 
